@@ -1,0 +1,467 @@
+imogestor/
+├── index.html          ← Ponto de entrada
+├── style.css           ← Tailwind + Custom
+├── app.js              ← App principal (React-like)
+├── components/         ← Componentes
+├── pages/              ← Páginas
+├── utils/              ← Banco local + API
+├── assets/             ← Ícones e imagens
+└── README.md
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ImoGestor - Gestão de Imóveis</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="assets/favicon.ico">
+</head>
+<body class="bg-gray-50 font-sans antialiased">
+  <div id="app"></div>
+  
+  <!-- Toast Container -->
+  <div id="toast-container"></div>
+  
+  <script type="module" src="app.js"></script>
+</body>
+</html>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+
+* {
+  font-family: 'Inter', sans-serif;
+}
+
+.sidebar {
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.card-hover {
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.card-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 20px 25px -5px rgba(0, 0,0, 0.1), 0 10px 10px -5px rgba(0, 0,0, 0.04);
+}
+
+.loading {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.fade-in {
+  animation: fadeIn 0.3s ease-in;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.btn-primary {
+  @apply bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 px-4 rounded-lg transition-all duration-200 shadow-sm hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2;
+}
+
+.btn-secondary {
+  @apply bg-gray-100 hover:bg-gray-200 text-gray-900 font-medium py-2 px-4 rounded-lg transition-all duration-200;
+}
+
+.btn-danger {
+  @apply bg-red-600 hover:bg-red-700 text-white font-medium py-2 px-4 rounded-lg transition-all duration-200 shadow-sm hover:shadow-md focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2;
+}
+// 🚀 ImoGestor - App Principal
+class ImoGestorApp {
+  constructor() {
+    this.currentPage = 'login';
+    this.user = null;
+    this.db = new Database();
+    this.router = new Router();
+    this.toast = new Toast();
+    
+    this.init();
+  }
+
+  async init() {
+    // Inicializar banco de dados
+    await this.db.init();
+    
+    // Verificar usuário logado
+    const savedUser = localStorage.getItem('imogestor_user');
+    if (savedUser) {
+      this.user = JSON.parse(savedUser);
+      this.currentPage = 'dashboard';
+    }
+    
+    this.render();
+    this.bindEvents();
+  }
+
+  render() {
+    const app = document.getElementById('app');
+    app.innerHTML = this.router.render(this.currentPage, this.user);
+    
+    // Re-render componentes específicos
+    if (this.currentPage === 'dashboard') this.renderDashboard();
+    if (this.currentPage === 'properties') this.renderProperties();
+    
+    lucide.createIcons();
+  }
+
+  bindEvents() {
+    // Navegação
+    document.addEventListener('click', (e) => {
+      if (e.target.matches('[data-nav]')) {
+        this.currentPage = e.target.dataset.nav;
+        this.render();
+      }
+      
+      if (e.target.matches('.mobile-menu-btn')) {
+        document.querySelector('.sidebar').classList.toggle('-translate-x-full');
+      }
+      
+      if (e.target.matches('.logout-btn')) {
+        this.logout();
+      }
+    });
+  }
+
+  async login(email, password) {
+    // Simular autenticação
+    const users = await this.db.getAll('users');
+    const user = users.find(u => u.email === email && u.password === password);
+    
+    if (user) {
+      this.user = user;
+      localStorage.setItem('imogestor_user', JSON.stringify(user));
+      this.currentPage = 'dashboard';
+      this.toast.success('Login realizado com sucesso!');
+      this.render();
+      return true;
+    }
+    
+    this.toast.error('Email ou senha incorretos');
+    return false;
+  }
+
+  logout() {
+    this.user = null;
+    localStorage.removeItem('imogestor_user');
+    this.currentPage = 'login';
+    this.render();
+  }
+
+  async renderDashboard() {
+    const stats = await this.getDashboardStats();
+    const dashboardEl = document.querySelector('#dashboard-content');
+    if (dashboardEl) {
+      dashboardEl.innerHTML = DashboardPage.render(stats);
+      this.renderCharts();
+    }
+  }
+
+  async getDashboardStats() {
+    const properties = await this.db.getAll('properties');
+    const payments = await this.db.getAll('payments');
+    
+    return {
+      totalProperties: properties.length,
+      occupiedProperties: properties.filter(p => p.status === 'ocupado').length,
+      availableProperties: properties.filter(p => p.status === 'disponivel').length,
+      monthlyRevenue: payments.filter(p => p.status === 'pago').reduce((sum, p) => sum + p.value, 0),
+      overduePayments: payments.filter(p => p.status === 'atrasado').length,
+      totalTenants: (await this.db.getAll('tenants')).length
+    };
+  }
+
+  renderCharts() {
+    const ctx = document.getElementById('revenueChart');
+    if (ctx) {
+      new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun'],
+          datasets: [{
+            label: 'Receita Mensal (R$)',
+            data: [12000, 15000, 18000, 16000, 20000, 22000],
+            borderColor: '#3B82F6',
+            backgroundColor: 'rgba(59, 130, 246, 0.1)',
+            tension: 0.4,
+            fill: true
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { position: 'top' } }
+        }
+      });
+    }
+  }
+}
+
+// 🗄️ Banco de Dados Local (IndexedDB + localStorage)
+class Database {
+  constructor() {
+    this.dbName = 'ImoGestorDB';
+    this.version = 1;
+    this.db = null;
+  }
+
+  async init() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(this.dbName, this.version);
+      
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        this.db = request.result;
+        this.seedData();
+        resolve();
+      };
+      
+      request.onupgradeneeded = (e) => {
+        this.db = e.target.result;
+        this.createSchema();
+      };
+    });
+  }
+
+  createSchema() {
+    // Tabela Users
+    if (!this.db.objectStoreNames.contains('users')) {
+      this.db.createObjectStore('users', { keyPath: 'id', autoIncrement: true });
+    }
+    
+    // Tabela Properties
+    if (!this.db.objectStoreNames.contains('properties')) {
+      const propertiesStore = this.db.createObjectStore('properties', { keyPath: 'id', autoIncrement: true });
+      propertiesStore.createIndex('status', 'status');
+      propertiesStore.createIndex('user_id', 'user_id');
+    }
+    
+    // Tabela Tenants
+    if (!this.db.objectStoreNames.contains('tenants')) {
+      this.db.createObjectStore('tenants', { keyPath: 'id', autoIncrement: true });
+    }
+    
+    // Tabela Contracts
+    if (!this.db.objectStoreNames.contains('contracts')) {
+      this.db.createObjectStore('contracts', { keyPath: 'id', autoIncrement: true });
+    }
+    
+    // Tabela Payments
+    if (!this.db.objectStoreNames.contains('payments')) {
+      const paymentsStore = this.db.createObjectStore('payments', { keyPath: 'id', autoIncrement: true });
+      paymentsStore.createIndex('status', 'status');
+      paymentsStore.createIndex('property_id', 'property_id');
+    }
+  }
+
+  async seedData() {
+    const userCount = await this.count('users');
+    if (userCount === 0) {
+      await this.add('users', {
+        name: 'Admin ImoGestor',
+        email: 'admin@imogestor.com',
+        password: '123456', // Senha padrão
+        role: 'admin'
+      });
+
+      // Imóveis de exemplo
+      await this.add('properties', {
+        name: 'Apartamento Centro',
+        type: 'apartamento',
+        address: 'Rua das Flores, 123 - Centro',
+        rent_value: 1500,
+        status: 'ocupado',
+        photos: ['https://images.unsplash.com/photo-1564013799919-ab600027ffc6?w=400'],
+        observations: 'Excelente localização'
+      });
+
+      await this.add('properties', {
+        name: 'Casa Jardim',
+        type: 'casa',
+        address: 'Av. Jardim, 456 - Jardim Europa',
+        rent_value: 2500,
+        status: 'disponivel',
+        photos: [],
+        observations: 'Casa ampla com jardim'
+      });
+    }
+  }
+
+  async add(table, data) {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(table, 'readwrite');
+      const store = tx.objectStore(table);
+      const request = store.add(data);
+      
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async getAll(table) {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(table, 'readonly');
+      const store = tx.objectStore(table);
+      const request = store.getAll();
+      
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async getById(table, id) {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(table, 'readonly');
+      const store = tx.objectStore(table);
+      const request = store.get(id);
+      
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async update(table, id, data) {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(table, 'readwrite');
+      const store = tx.objectStore(table);
+      const request = store.put({ ...data, id });
+      
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async delete(table, id) {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(table, 'readwrite');
+      const store = tx.objectStore(table);
+      const request = store.delete(id);
+      
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async count(table) {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(table, 'readonly');
+      const store = tx.objectStore(table);
+      const request = store.count();
+      
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+}
+
+// 📱 Router
+class Router {
+  render(page, user) {
+    const pages = {
+      login: LoginPage.render(),
+      dashboard: DashboardPage.render(user),
+      properties: PropertiesPage.render()
+    };
+    return pages[page] || LoginPage.render();
+  }
+}
+
+// 🔔 Toast System
+class Toast {
+  show(message, type = 'success') {
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    toast.className = `fixed top-4 right-4 z-50 p-4 rounded-lg shadow-xl fade-in ${{
+      success: 'bg-green-500 text-white',
+      error: 'bg-red-500 text-white',
+      info: 'bg-blue-500 text-white'
+    }[type]}`;
+    toast.textContent = message;
+    
+    container.appendChild(toast);
+    setTimeout(() => toast.remove(), 4000);
+  }
+
+  success(message) { this.show(message, 'success'); }
+  error(message) { this.show(message, 'error'); }
+  info(message) { this.show(message, 'info'); }
+}
+
+// 📄 PÁGINA LOGIN
+const LoginPage = {
+  render() {
+    return `
+    <div class="min-h-screen flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
+      <div class="max-w-md w-full space-y-8">
+        <div>
+          <div class="mx-auto h-20 w-20 bg-blue-100 rounded-full flex items-center justify-center mb-6">
+            <svg class="h-10 w-10 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path>
+            </svg>
+          </div>
+          <h2 class="mt-6 text-center text-3xl font-extrabold text-gray-900">ImoGestor</h2>
+          <p class="mt-2 text-center text-sm text-gray-600">Gestão de Imóveis Simplificada</p>
+        </div>
+        <form id="login-form" class="mt-8 space-y-6">
+          <div class="rounded-md shadow-sm -space-y-px">
+            <div>
+              <label for="email" class="sr-only">Email</label>
+              <input id="email" name="email" type="email" required 
+                     class="appearance-none rounded-none relative block w-full px-3 py-3 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-t-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm"
+                     placeholder="admin@imogestor.com">
+            </div>
+            <div>
+              <label for="password" class="sr-only">Senha</label>
+              <input id="password" name="password" type="password" required 
+                     class="appearance-none rounded-none relative block w-full px-3 py-3 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-b-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm"
+                     placeholder="123456">
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="group relative w-full flex justify-center py-3 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition duration-200">
+              Entrar
+            </button>
+          </div>
+          <div class="text-center">
+            <p class="text-sm text-gray-600">
+              Email: <strong>admin@imogestor.com</strong><br>
+              Senha: <strong>123456</strong>
+            </p>
+          </div>
+        </form>
+      </div>
+    </div>
+    `;
+  }
+};
+
+// 🏠 DASHBOARD
+const DashboardPage = {
+  render(user) {
+    return `
+    <div class="max-w-7xl mx-auto">
+      <!-- Header -->
+      <div class="mb-8">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 class="text-4xl font-bold text-gray-900">Olá, <span class="text-blue-600">${user?.name}</span></h1>
+            <p class="mt-2 text-xl text-gray-600">Bem-vindo ao seu painel de gestão</p>
+          </div>
+          <button class="logout-btn mt-4 sm:mt-0 btn-secondary px-6 py-2.5 font-medium">
+            <i data-lucide="log-out"></i> Sair
+          </button>
+        </div>
+      </div>
+
+      <!-- Stats Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 mb-8" id
